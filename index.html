@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Speed</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Speed">
+<meta name="theme-color" content="#02060f">
+<style>
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: #02060f; color: #fff; overflow: hidden;
+  font-family: -apple-system, system-ui, sans-serif; user-select: none; -webkit-user-select: none; }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; touch-action: manipulation; }
+#dash { height: 100dvh; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  background: radial-gradient(circle at 50% 38%, #07293a 0, #030d1a 55%, #01040b 100%);
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) calc(env(safe-area-inset-bottom) + 22px) env(safe-area-inset-left); }
+#dial { flex: none; display: block; width: min(100vw, 62dvh); overflow: visible; }
+#dial path { fill: none; }
+#fill { stroke: url(#cyan); stroke-dasharray: 0 200; transition: stroke-dasharray .8s linear; filter: drop-shadow(0 0 7px #14c8e6); }
+.over #fill { stroke: url(#red); filter: drop-shadow(0 0 8px #ff2a3c); }
+#read { text-align: center; margin-top: -2vw; }
+#speed { font-size: min(47vw, 27dvh); font-weight: 700; line-height: .95; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.over #speed { color: #ff5a66; }
+#unit { min-width: 110px; min-height: 44px; color: #4fd3e8; font-size: 24px; }
+text { text-anchor: middle; font-variant-numeric: tabular-nums; }
+#note { position: fixed; left: 0; right: 0; bottom: max(10px, env(safe-area-inset-bottom)); text-align: center; font-size: 12px; color: #999; }
+#start { position: fixed; inset: 0; background: #02060f; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: 24px; text-align: center; }
+#start p { color: #aaa; margin: 0; max-width: 300px; line-height: 1.45; }
+#go { background: #1a73ff; border-radius: 14px; padding: 18px 56px; font-size: 22px; font-weight: 600; }
+#demo { color: #aaa; padding: 12px 24px; }
+#start[hidden] { display: none; }
+@media (orientation: landscape) {
+  #dash { flex-direction: row; gap: 3vw; padding-bottom: 0; }
+  #dial { width: min(100dvh, 48vw); }
+  #read { margin: 0; width: 45vw; }
+  #speed { font-size: min(24vw, 66dvh); }
+}
+</style>
+</head>
+<body>
+<main id="dash">
+  <svg id="dial" viewBox="0 0 400 400" role="img" aria-label="Speed dial with the speed limit in the middle">
+    <defs>
+      <linearGradient id="cyan" x1="0" y1="1" x2="1" y2="0"><stop stop-color="#1fd6a0"/><stop offset="1" stop-color="#1fc4f0"/></linearGradient>
+      <linearGradient id="red" x1="0" y1="1" x2="1" y2="0"><stop stop-color="#ff8a3c"/><stop offset="1" stop-color="#ff1f35"/></linearGradient>
+      <linearGradient id="safe" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#2f9bff"/><stop offset="1" stop-color="#3fe07a"/></linearGradient>
+      <radialGradient id="face"><stop offset=".55" stop-color="#031019"/><stop offset="1" stop-color="#0a4458"/></radialGradient>
+    </defs>
+    <circle cx="200" cy="200" r="172" fill="url(#face)"/>
+    <path class="arc" data-r="190" stroke="url(#safe)" stroke-width="5"/>
+    <path class="arc" data-r="190" id="danger" stroke="#ff2438" stroke-width="5" stroke-dasharray="0 200"/>
+    <path class="arc" data-r="164" stroke="#0d4152" stroke-width="28"/>
+    <path class="arc" data-r="164" id="fill" stroke-width="28"/>
+    <g id="ticks"></g>
+    <g role="img" aria-label="Speed limit">
+      <circle cx="200" cy="200" r="78" fill="#fff"/>
+      <circle id="ring" cx="200" cy="200" r="68" fill="none" stroke="#888" stroke-width="18"/>
+      <text id="limit" x="200" y="223" font-size="64" font-weight="700" fill="#000">–</text>
+    </g>
+  </svg>
+  <div id="read">
+    <div id="speed" aria-label="Current speed">--</div>
+    <button id="unit" aria-label="Switch between mph and km/h">mph</button>
+  </div>
+</main>
+<div id="note" role="status">Limits © OpenStreetMap contributors</div>
+
+<section id="start">
+  <button id="go">Start</button>
+  <p>Allow location when asked. Limits may be wrong or missing, so always follow the road signs.</p>
+  <button id="demo">Show demo</button>
+</section>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const MILE = 1.609344;
+const SEARCH_RADIUS = 1500;   // metres of road data to load
+const RELOAD_AFTER = 1000;    // metres travelled before loading more
+const REQUEST_GAP = 30000;    // ms between requests, to be kind to the free server
+const CREDIT = 'Limits © OpenStreetMap contributors';
+
+let useMph = true;
+try { useMph = localStorage.getItem('unit') !== 'kmh'; } catch {}
+let speedKmh = null, limitKmh = null;
+let roads = [], centre = null, roadId = null, heading = null;
+let loading = false, lastRequest = -Infinity, lastFix = 0, previous = null;
+
+// ---------- Display ----------
+// The dial sweeps 270 degrees, from bottom left round to bottom right.
+const maxSpeed = () => useMph ? 120 : 200;
+const at = (r, part) => {
+  const a = (part * 270 - 135) * Math.PI / 180;
+  return [200 + r * Math.sin(a), 200 - r * Math.cos(a)].map(n => n.toFixed(1)).join(' ');
+};
+for (const arc of document.querySelectorAll('.arc')) {
+  const r = arc.dataset.r;
+  arc.setAttribute('d', `M${at(r, 0)} A${r} ${r} 0 1 1 ${at(r, 1)}`);
+  arc.setAttribute('pathLength', 100);
+}
+function drawTicks() {
+  let marks = '';
+  for (let v = 0; v <= maxSpeed(); v += 10) {
+    const part = v / maxSpeed(), big = v % (useMph ? 20 : 40) === 0;
+    marks += `<path d="M${at(143, part)} L${at(big ? 131 : 137, part)}" stroke="${big ? '#9beaf7' : '#3d8a9b'}" stroke-width="${big ? 3 : 2}"/>`;
+    if (big) {
+      const [x, y] = at(107, part).split(' ');
+      marks += `<text x="${x}" y="${+y + 6}" font-size="17" fill="#a9dbe5">${v}</text>`;
+    }
+  }
+  $('ticks').innerHTML = marks;
+}
+
+function draw() {
+  const show = kmh => kmh === null ? null : Math.round(useMph ? kmh / MILE : kmh);
+  const speed = show(speedKmh), limit = show(limitKmh);
+  $('speed').textContent = speed ?? '--';
+  $('limit').textContent = limit ?? '–';
+  $('ring').setAttribute('stroke', limit === null ? '#888' : '#d8101c');
+  $('unit').textContent = useMph ? 'mph' : 'km/h';
+  const filled = Math.min((speed ?? 0) / maxSpeed(), 1) * 100;
+  $('fill').style.strokeDasharray = filled + ' 200';
+  // The outer ring turns red from the speed limit upwards.
+  const from = limit === null ? 100 : Math.min(limit / maxSpeed(), 1) * 100;
+  $('danger').setAttribute('stroke-dasharray', from < 100 ? `0 ${from} ${100 - from} 200` : '0 200');
+  document.body.classList.toggle('over', speed !== null && limit !== null && speed > limit);
+}
+
+$('unit').onclick = () => {
+  useMph = !useMph;
+  try { localStorage.setItem('unit', useMph ? 'mph' : 'kmh'); } catch {}
+  drawTicks();
+  draw();
+};
+
+// ---------- GPS ----------
+function onPosition(position) {
+  if (Date.now() - position.timestamp > 5000) return;   // ignore old, stored positions
+  const c = position.coords;
+  const here = { lat: c.latitude, lon: c.longitude, time: position.timestamp, accuracy: c.accuracy };
+  lastFix = Date.now();
+
+  let metresPerSecond = null;
+  if (Number.isFinite(c.speed) && c.speed >= 0) {
+    metresPerSecond = c.speed;
+  } else if (previous && here.time > previous.time && c.accuracy < 20 && previous.accuracy < 20) {
+    metresPerSecond = distance(previous, here) / ((here.time - previous.time) / 1000);
+  }
+  previous = here;
+  speedKmh = metresPerSecond === null ? null : metresPerSecond * 3.6 < 2 ? 0 : metresPerSecond * 3.6;
+  if (Number.isFinite(c.heading) && metresPerSecond > 2) heading = c.heading;
+
+  if (c.accuracy < 50) {
+    findLimit(here);
+    loadRoads(here);
+  } else {
+    limitKmh = null;
+  }
+  draw();
+}
+
+function onError(error) {
+  if (error.code === 1) {
+    speedKmh = limitKmh = null;
+    draw();
+    $('note').textContent = 'Location is off. Allow it for this site in Settings, then reopen.';
+  }
+}
+
+// Blank the display if GPS drops out, rather than showing an old speed.
+function watchForLostSignal() {
+  setInterval(() => {
+    if (Date.now() - lastFix > 5000) { speedKmh = limitKmh = null; draw(); }
+  }, 1000);
+}
+
+// ---------- Which road are we on? ----------
+function toMetres(from, lat, lon) {
+  return [(lon - from.lon) * 111320 * Math.cos(from.lat * Math.PI / 180), (lat - from.lat) * 111320];
+}
+function distance(a, b) { return Math.hypot(...toMetres(a, b.lat, b.lon)); }
+
+function findLimit(here) {
+  let bestScore = Infinity, best = null;
+  for (const road of roads) {
+    for (let i = 1; i < road.points.length; i++) {
+      const [ax, ay] = toMetres(here, road.points[i - 1].lat, road.points[i - 1].lon);
+      const [bx, by] = toMetres(here, road.points[i].lat, road.points[i].lon);
+      const dx = bx - ax, dy = by - ay, length2 = dx * dx + dy * dy;
+      const t = length2 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / length2)) : 0;
+      let score = Math.hypot(ax + t * dx, ay + t * dy);
+      if (score > 30) continue;
+      if (heading !== null) {   // prefer roads that run the way we are travelling
+        const bearing = Math.atan2(dx, dy) * 180 / Math.PI;
+        const difference = Math.abs(heading - bearing) % 180;
+        if (Math.min(difference, 180 - difference) > 30) score += 40;
+      }
+      if (road.id === roadId) score -= 5;
+      if (score < bestScore) { bestScore = score; best = road; }
+    }
+  }
+  roadId = best ? best.id : null;
+  limitKmh = best ? best.limit : null;
+}
+
+// Reads "30 mph", "50" (km/h) and the UK national speed limit tags.
+function readLimit(tags = {}) {
+  const text = tags.maxspeed || '', number = parseInt(text, 10);
+  if (number > 0) return text.includes('mph') ? number * MILE : number;
+  const type = tags['maxspeed:type'] || text;
+  if (type === 'GB:nsl_single') return 60 * MILE;
+  if (type === 'GB:nsl_dual' || type === 'GB:motorway') return 70 * MILE;
+  return null;   // unknown: show a dash, never a guess
+}
+
+async function loadRoads(here) {
+  if (centre && distance(centre, here) < RELOAD_AFTER) return;
+  if (loading || Date.now() - lastRequest < REQUEST_GAP) return;
+  loading = true;
+  lastRequest = Date.now();
+  if (!roads.length) $('note').textContent = 'Loading speed limits…';
+  const query = `[out:json][timeout:20];way(around:${SEARCH_RADIUS},${here.lat},${here.lon})` +
+    `["highway"~"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street)(_link)?$"];out tags geom;`;
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), 25000);
+  try {
+    const reply = await fetch('https://overpass-api.de/api/interpreter',
+      { method: 'POST', body: new URLSearchParams({ data: query }), signal: abort.signal });
+    if (!reply.ok) throw new Error(reply.status);
+    const data = await reply.json();
+    if (data.remark && !data.elements.length) throw new Error(data.remark);
+    roads = data.elements.map(way => ({ id: way.id, limit: readLimit(way.tags), points: way.geometry || [] }));
+    centre = here;
+    $('note').textContent = CREDIT;
+  } catch {
+    $('note').textContent = 'Can’t load speed limits. Retrying…';
+  } finally {
+    clearTimeout(timer);
+    loading = false;
+  }
+}
+
+// ---------- Keep the screen on ----------
+async function keepAwake() {
+  try { await navigator.wakeLock.request('screen'); } catch {}
+}
+
+// ---------- Start ----------
+$('go').onclick = () => {
+  $('start').hidden = true;
+  keepAwake();
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) keepAwake(); });
+  if (!navigator.geolocation || !window.isSecureContext) {
+    $('note').textContent = 'GPS only works when this page is opened from an https:// address.';
+    return;
+  }
+  navigator.geolocation.watchPosition(onPosition, onError, { enableHighAccuracy: true, maximumAge: 0 });
+  watchForLostSignal();
+};
+
+$('demo').onclick = () => {
+  $('start').hidden = true;
+  $('note').textContent = 'Demo, not your real speed. Reopen the page to exit.';
+  let t = 0;
+  const step = () => {
+    speedKmh = (35 - 35 * Math.cos(t / 8)) * MILE;
+    limitKmh = (t % 50 < 25 ? 30 : 60) * MILE;
+    t++;
+    draw();
+  };
+  step();
+  setInterval(step, 1000);
+};
+
+drawTicks();
+draw();
+</script>
+</body>
+</html>
