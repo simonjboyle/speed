@@ -20,6 +20,8 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 #dial { flex: none; display: block; width: min(100vw, 62dvh); overflow: visible; }
 #dial path { fill: none; }
 #fill { stroke: url(#cyan); stroke-dasharray: 0 200; transition: stroke-dasharray .8s linear; filter: drop-shadow(0 0 7px #14c8e6); }
+#danger { visibility: hidden; }
+.over #danger { visibility: visible; }
 .over #fill { stroke: url(#red); filter: drop-shadow(0 0 8px #ff2a3c); }
 #read { text-align: center; margin-top: -2vw; }
 #speed { font-size: min(47vw, 27dvh); font-weight: 700; line-height: .95; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
@@ -51,7 +53,7 @@ text { text-anchor: middle; font-variant-numeric: tabular-nums; }
     </defs>
     <circle cx="200" cy="200" r="172" fill="url(#face)"/>
     <path class="arc" data-r="190" stroke="url(#safe)" stroke-width="5"/>
-    <path class="arc" data-r="190" id="danger" stroke="#ff2438" stroke-width="5" stroke-dasharray="0 200"/>
+    <path class="arc" data-r="190" id="danger" stroke="#ff2438" stroke-width="5"/>
     <path class="arc" data-r="164" stroke="#0d4152" stroke-width="28"/>
     <path class="arc" data-r="164" id="fill" stroke-width="28"/>
     <g id="ticks"></g>
@@ -123,9 +125,6 @@ function draw() {
   $('unit').textContent = useMph ? 'mph' : 'km/h';
   const filled = Math.min((speed ?? 0) / maxSpeed(), 1) * 100;
   $('fill').style.strokeDasharray = filled + ' 200';
-  // The outer ring turns red from the speed limit upwards.
-  const from = limit === null ? 100 : Math.min(limit / maxSpeed(), 1) * 100;
-  $('danger').setAttribute('stroke-dasharray', from < 100 ? `0 ${from} ${100 - from} 200` : '0 200');
   document.body.classList.toggle('over', speed !== null && limit !== null && speed > limit);
 }
 
